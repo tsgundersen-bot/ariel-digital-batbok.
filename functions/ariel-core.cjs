@@ -26,7 +26,7 @@ function createBridge({getConfig,fetcher=globalThis.fetch,now=Date.now,nonce=ran
   }
   async function nest(n,alias,operation,payload){
     if(!object(n)||!validId(n.projectId)||!object(n.cameras))fail('failed-precondition','Kameratilgang er ikke satt opp.');
-    if(!['port','starboard'].includes(alias))fail('invalid-argument','Ukjent kamera.');
+    if(!['camera1','camera2'].includes(alias))fail('invalid-argument','Ukjent kamera.');
     const id=n.cameras[alias];
     if(!validId(id))fail('failed-precondition','Dette kameraet er ikke koblet til.');
     if(!['clientId','clientSecret','refreshToken'].every(k=>typeof n[k]==='string'&&n[k]))
@@ -58,43 +58,32 @@ function createBridge({getConfig,fetcher=globalThis.fetch,now=Date.now,nonce=ran
       fail('unavailable','Kameraet returnerte ikke en gyldig strøm.');
     return {answer:v.answerSdp,session:v.mediaSessionId,expiresAt:v.expiresAt};
   }
-  async function tuya(t,operation,payload){
+  async function tuya(t){
     if(!object(t)||!validId(t.deviceId)||!TUYA.has(t.origin)||!['clientId','clientSecret'].every(k=>typeof t[k]==='string'&&t[k]))
       fail('failed-precondition','Avfukteren er ikke koblet til.');
-    if(operation==='dehumidifier.power'&&typeof payload.on!=='boolean')
-      fail('invalid-argument','Velg av eller på.');
-    const send=async(method,path,auth,body)=>{
-      const bodyText=body===undefined?'':JSON.stringify(body);
-      const hash=createHash('sha256').update(bodyText).digest('hex');
+    const send=async(path,auth)=>{
+      const hash=createHash('sha256').update('').digest('hex');
       const stamp=String(now()),n=nonce();
-      const signed=t.clientId+(auth||'')+stamp+n+[method,hash,'',path].join('\n');
+      const signed=t.clientId+(auth||'')+stamp+n+['GET',hash,'',path].join('\n');
       const headers={client_id:t.clientId,sign:createHmac('sha256',t.clientSecret).update(signed).digest('hex').toUpperCase(),
         sign_method:'HMAC-SHA256',t:stamp,nonce:n};
       if(auth)headers.access_token=auth;
-      if(bodyText)headers['Content-Type']='application/json';
-      const json=await request(t.origin+path,{method,headers,body:bodyText||undefined},'Tuya');
+      const json=await request(t.origin+path,{method:'GET',headers},'Tuya');
       if(json.success!==true)fail('unavailable','Tuya avviste forespørselen. Sjekk tilgang og at enheten er på nett.');
       return json;
     };
     const access=await token('tuya:'+t.origin+':'+t.clientId,async()=>{
-      const {result}=await send('GET','/v1.0/token?grant_type=1');
+      const {result}=await send('/v1.0/token?grant_type=1');
       return {value:result?.access_token,seconds:Number(result?.expire_time)};
     });
     const base='/v1.0/iot-03/devices/'+t.deviceId;
-    if(operation==='dehumidifier.power'){
-      if(t.allowPower!==true||!validId(t.powerCode))fail('failed-precondition','Av/på er ikke bekreftet for denne modellen.');
-      const {result}=await send('POST',base+'/commands',access,{commands:[{code:t.powerCode,value:payload.on}]});
-      if(result!==true)fail('unavailable','Tuya bekreftet ikke kommandoen.');
-      return {accepted:true};
-    }
-    const json=await send('GET',base+'/status',access);
+    const json=await send(base+'/status',access);
     if(!Array.isArray(json.result))fail('unavailable','Avfukteren returnerte ingen status.');
     const read=k=>validId(k)?json.result.find(x=>x.code===k)?.value:null;
     const on=read(t.powerCode), raw=read(t.humidityCode);
     const scale=Number.isInteger(t.humidityScale)&&t.humidityScale>=0&&t.humidityScale<=3?t.humidityScale:0;
     const humidity=typeof raw==='number'?raw/(10**scale):null;
     return {on:typeof on==='boolean'?on:null,humidity:humidity!==null&&humidity>=0&&humidity<=100?humidity:null,
-      canSetPower:t.allowPower===true&&validId(t.powerCode),
       providerStatusAt:Number.isFinite(json.t)?new Date(json.t).toISOString():null};
   }
   return async function run(auth,payload){
@@ -105,12 +94,11 @@ function createBridge({getConfig,fetcher=globalThis.fetch,now=Date.now,nonce=ran
     if(!object(payload))fail('invalid-argument','Ugyldig forespørsel.');
     switch(payload.action){
       case 'capabilities':
-        return {cameras:['port','starboard'].filter(k=>validId(config.nest?.cameras?.[k])),
+        return {cameras:['camera1','camera2'].filter(k=>validId(config.nest?.cameras?.[k])),
           dehumidifier:validId(config.tuya?.deviceId)};
       case 'camera.start':
       case 'camera.stop': return nest(config.nest,payload.camera,payload.action,payload);
-      case 'dehumidifier.status':
-      case 'dehumidifier.power': return tuya(config.tuya,payload.action,payload);
+      case 'dehumidifier.status': return tuya(config.tuya);
       default: return fail('invalid-argument','Ukjent handling.');
     }
   };

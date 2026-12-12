@@ -12,7 +12,6 @@ export function setupDevices(auth,invoke,observeAuth){
   const page=$('ariel-devices'),message=$('devices-message'),video=$('devices-video');
   const refresh=$('devices-refresh'),stop=$('devices-stop'),actions=$('devices-actions');
   const cameraButtons=[...page.querySelectorAll('[data-camera]')];
-  const controlButtons=[...page.querySelectorAll('[data-device-power]')];
   let current=null,activeUid=null,revision=0;
   const show=text=>{message.textContent=text;};
   const call=body=>invoke(body).then(r=>r.data);
@@ -31,7 +30,7 @@ export function setupDevices(auth,invoke,observeAuth){
   }
   function reset(){
     actions.hidden=true;cameraButtons.forEach(b=>{b.hidden=true;});
-    $('devices-humidity').hidden=true;controlButtons.forEach(b=>{b.disabled=true;});
+    $('devices-humidity').hidden=true;
   }
   async function status(){
     if(!auth.currentUser)return;
@@ -52,24 +51,11 @@ export function setupDevices(auth,invoke,observeAuth){
       if(req!==revision)return;
       target.textContent='Sist rapportert: '+(d.humidity===null?'fuktighet ikke tilgjengelig':d.humidity+' % luftfuktighet')+
         ' · '+(d.on===null?'drift ikke tilgjengelig':d.on?'på':'av')+
-        '. Dette er ikke en bekreftelse på at avfukteren er tilkoblet nå.';
-      controlButtons.forEach(b=>{b.disabled=!d.canSetPower;});
+        '. Kun lesing; dette bekrefter ikke at avfukteren er tilkoblet nå.';
     }catch(e){if(req===revision)show(describe(e));}
     finally{if(req===revision)refresh.disabled=false;}
   }
   refresh.onclick=status;
-  for(const b of controlButtons)b.onclick=async()=>{
-    const on=b.dataset.devicePower==='on';
-    if(!auth.currentUser||!window.confirm((on?'Slå på':'Slå av')+' avfukteren på Ariel?'))return;
-    const uid=auth.currentUser.uid;
-    controlButtons.forEach(x=>{x.disabled=true;});
-    try{
-      await call({action:'dehumidifier.power',on});
-      if(auth.currentUser?.uid!==uid)return;
-      await status();
-      if(auth.currentUser?.uid===uid)show('Kommandoen er mottatt. Sjekk avfukterens rapporterte status under.');
-    }catch(e){if(auth.currentUser?.uid===uid)show(describe(e));}
-  };
   for(const b of cameraButtons)b.onclick=async()=>{
     const uid=auth.currentUser?.uid;
     if(!uid||!globalThis.RTCPeerConnection)return show('Livebilde krever innlogging og en nettleser med WebRTC.');
